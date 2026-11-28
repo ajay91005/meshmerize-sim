@@ -5,9 +5,10 @@ simulator that proves it works before you have a working robot.
 
 ```
  PC                                          ESP32
- make test       run the tests               make firmware   compile the robot
- make show       look at one maze            make flash      upload it
- make compare    which strategy scores best  make monitor    serial test menu
+ make test       run the tests               make calib-flash  measure and calibrate the robot
+ make show       look at one maze            make flash        upload the competition firmware
+ make compare    which strategy scores best  make monitor      serial menu
+ make sweep      how accurate must odometry be
 ```
 
 Needs only `g++` and `make` on the PC side. The robot side needs
@@ -31,23 +32,30 @@ When is it worth exploring more? Nobody can answer that by staring at one
 maze. You answer it by playing thousands of mazes, and that is what a
 simulator is for.
 
-This project gives you three things:
+This project gives you four things:
 
 1. **The brain** (`core/`): code that explores a maze, builds a map, finds
    the shortest route and converts it to turn commands. Written so the
    exact same files run in the simulator and on the ESP32. No "it worked
    on the PC but the robot does something else".
 2. **The simulator** (`sim/`, `tools/`): random mazes, a model of your
-   robot's speed, the official scoring formula, and a batch runner that
-   compares exploration strategies over hundreds of mazes.
-3. **The firmware** (`firmware/`): a ready ESP32 project with a serial
-   test menu for bringing up the sensors, motors and encoders one at a
-   time, and the competition flow (button, Dry Run, red LED, Actual Run).
-   You edit one file to describe your hardware.
+   robot's speed and odometry errors, the official scoring formula, and
+   batch runners that compare strategies over hundreds of mazes.
+3. **The calibration wizard** (`calibration/`): a separate ESP32 firmware
+   that measures your robot (sensors, motor directions and deadband, wheel
+   base, real speed per PWM, junction and U-turn time, PID quality, and how
+   accurate its distance measurement is) and stores it in flash.
+4. **The firmware** (`firmware/`): the competition program (button, Dry
+   Run, red LED, Actual Run), reading what the wizard stored.
+
+Distance between junctions can be measured two ways, and both are built
+in: **wheel encoders**, or **time x calibrated speed** for motors without
+encoders. The simulator tells you how accurate the second has to be, and
+the wizard tells you how accurate yours is.
 
 You do not need to understand the brain to use it. You need to be able to
-read the result tables, tune your robot in the test menu, and change one
-line (`POLICY`) to pick a strategy.
+follow the wizard, read the result tables, and change one line (`POLICY`)
+to pick a strategy.
 
 ---
 
@@ -57,43 +65,47 @@ You know your sensors, your motors and your ESP32. Here is the whole
 workflow without touching the maze code:
 
 ```
-1. firmware/src/config.h     write down your pins and wiring
-2. make flash; make monitor  bring up IR, motors, encoders, line following, turns
-                             with the numbered menu tests; each one tells you
-                             which constant to change
-3. robot.cfg                 copy the speeds you measured into the simulator
-4. make compare ROBOT=robot.cfg   see which strategy wins for YOUR robot
-5. config.h: POLICY = ...    set that strategy, flash again
-6. tape a test maze, press the button
+1. hardware/config.h          pins, wiring, encoders or not, odometry mode
+2. tape the calibration strip one line, five cross-bars (calibration/README.md)
+3. make calib-flash, then g   the guided wizard measures everything and saves it
+4. wizard key p               copy the block into robot.cfg or robot_time.cfg
+5. make sweep ROBOT=...       is my odometry good enough?
+   make compare ROBOT=...     which strategy wins for MY robot?
+6. config.h: POLICY = ...     set that strategy
+7. make flash                 the competition firmware reads the calibration
+8. tape a test maze, press the button
 ```
 
-The step-by-step bring-up guide, with what each test prints and what to do
-about it, is in [firmware/README.md](firmware/README.md).
+The measuring guide, with a drawing of the strip and what every result
+means, is in [calibration/README.md](calibration/README.md). The
+competition firmware is described in [firmware/README.md](firmware/README.md).
 
 ### Where your hardware knowledge goes
 
 | I want to... | edit |
 |---|---|
-| set pins, sensor count, analog/digital IR, motor wiring, wheel size, speeds, PID, strategy | [firmware/src/config.h](firmware/src/config.h) |
-| use a different IR array, change how "I see a branch" is decided | [firmware/src/sensors.h](firmware/src/sensors.h) |
-| use a different motor driver (DRV8833, L298N) or encoder scheme | [firmware/src/motors.h](firmware/src/motors.h) |
-| change how the robot follows the line, detects junctions, turns | [firmware/src/drive.h](firmware/src/drive.h) |
-| add my own test to the serial menu | [firmware/src/menu.h](firmware/src/menu.h) |
+| set pins, sensor count, analog/digital IR, motor wiring, encoders or time, strategy | [hardware/config.h](hardware/config.h) |
+| measure speeds, wheel base, trims, PID, turn and junction behaviour | nothing: run the wizard, it stores them |
+| change one measured value by hand | `set <name> <value>` in either serial menu |
+| use a different IR array, change how "I see a branch" is decided | [hardware/sensors.h](hardware/sensors.h) |
+| use a different motor driver (DRV8833, L298N) or encoder scheme | [hardware/motors.h](hardware/motors.h) |
+| change how the robot follows the line, detects junctions, turns | [hardware/drive.h](hardware/drive.h) |
+| add my own measurement | [calibration/src/steps.h](calibration/src/steps.h) |
 
 The IR array is assumed to be an 8-channel analog reflectance array
 (QTR-8A style) because that is the most common choice, but it is fully
 configurable: sensor count, pins, analog or digital, which way the readings
-go on white, spacing, how many outer sensors must light up to count as a
-branch, and the calibration is done live from the menu and stored in
-flash. If you end up with a 5-sensor digital bar, change four constants.
+go on white, how many outer sensors must light up to count as a branch,
+and calibration is done live and stored in flash. A 5-sensor digital bar
+is a matter of changing a few constants.
 
 ### What the firmware promises and what it does not
 
-The firmware **compiles** for `esp32dev` (Arduino core 3.x, 31% RAM) and
-the maze logic in it is the same code that passes 260 checks on the PC.
-It has **not been driven on a real robot yet**. Expect to spend the first
-afternoon with hardware tuning `config.h` and probably the junction
-detection in `drive.h`. The serial menu exists exactly for that afternoon.
+Both ESP32 programs **compile** for `esp32dev` (Arduino core 3.x, no
+warnings), and the maze logic and all calibration maths are the same code
+that passes 322 checks on the PC. Neither has **been run on a real robot
+yet**. Expect to spend the first afternoon with hardware in the wizard,
+and probably adjusting junction detection in `drive.h`.
 
 ---
 
@@ -105,7 +117,7 @@ detection in `drive.h`. The serial menu exists exactly for that afternoon.
 make test
 ```
 
-Prints `name: OK` for 260 checks. Stops at the first `FAIL`, and the
+Prints `name: OK` for 322 checks. Stops at the first `FAIL`, and the
 name tells you what broke ("prune: visits A but not B").
 
 ### 2. Look at a maze
@@ -213,21 +225,61 @@ lists everything.
 
 [robot.cfg](robot.cfg) holds how fast your robot drives, how long it loses
 at a junction, a corner and a dead-end turnaround, separately for the Dry
-Run and the Actual Run. The shipped values are **guesses**. Replace them
-with what you measured (procedure below) and run `make compare
-ROBOT=robot.cfg`. Until then, trust the *ranking* of strategies, not the
-seconds.
+Run and the Actual Run. The shipped values are **guesses**. The wizard's
+`p` key prints the measured block to paste in. Until then, trust the
+*ranking* of strategies, not the seconds.
 
 ### 6. Make the simulated robot as clumsy as the real one
 
 Set `odom.enabled = 1` in `robot.cfg`. Now the explorer is no longer told
-which junction it is standing on; it has to recognise places from its
-drifting wheel-encoder position, like the real robot. Two things can go
-wrong, and both show up in the results instead of being hidden: a missed
-loop (same place mapped twice, costs time) and a false merge (two places
-confused, reported as a failed Dry Run). `odom.merge_mm` is the knob.
+which junction it is standing on; it recognises places from its own
+measured positions, and every corridor length it records is the
+*measured* one, with the speed error, random error, start/stop jitter and
+battery sag you set. A bad measurement can make it map the maze wrongly
+or choose the wrong route, and that shows up in the score instead of being
+hidden. [robot_time.cfg](robot_time.cfg) is a ready preset for a robot
+without encoders.
 
-### 7. Write your own strategy
+### 7. Encoders or time: how accurate is accurate enough?
+
+```sh
+make sweep
+```
+
+plays every error level with no rounding, plain rounding to whole cells,
+and **learning** rounding (what the firmware does), 200 mazes per cell:
+
+```
+table 1: systematic speed error (random noise fixed at 2%)
+speed error   |   no snapping    |   plain snap     |  learning snap
+              | short%   lost%   | short%   lost%   | short%   lost%
+      0%      |  96.0     4.0    | 100.0     0.0    | 100.0     0.0
+      5%      |  96.0     4.0    |  96.0     3.0    | 100.0     0.0
+     12%      |  96.0     4.0    |  39.0    56.0    | 100.0     0.0
+     20%      |  96.0     4.0    |  16.0    75.0    |  98.0     2.0
+
+table 2: random error per corridor (speed error fixed at 5%)
+random noise  |   no snapping    |   plain snap     |  learning snap
+      2%      |  96.0     4.0    |  96.0     3.0    | 100.0     0.0
+      4%      |  82.0    18.0    |  87.0    12.0    | 100.0     0.0
+      6%      |  55.0    43.0    |  74.0    25.0    |  99.0     1.0
+     10%      |  18.0    81.0    |  53.0    47.0    |  81.0    19.0
+```
+
+(100 mazes per cell, abridged.) What it says:
+
+- A wrong speed calibration on its own does little harm without rounding
+  (every corridor is off by the same factor, so loops still close), but
+  **ruins plain rounding**: a 9-cell corridor at 12% error rounds to 10.
+- Rounding that **learns** the speed error from short corridors fixes
+  both. That is why the firmware uses it.
+- The limit is random error per corridor: keep it **under about 6%** and
+  time-based mapping is as good as encoders. The wizard's step `o`
+  measures exactly this number on your robot.
+
+`make sweep ROBOT=robot_time.cfg` adds a line for the numbers in that file.
+
+### 8. Write your own strategy
 
 Two ways. **Configure the built-in explorer**: `ExploreConfig` in
 [core/explorer.h](core/explorer.h) has the switches (stop at End, frontier
@@ -290,21 +342,13 @@ Re-run after calibration; conclusions may move.
 
 ## Calibration (turn guesses into measurements)
 
-1. **Speed**: 2 m straight tape line, time it in Dry Run mode and in
-   Actual Run mode. `mm_per_s = 2000 / seconds`.
-2. **Node cost**: add a T-junction halfway, time again. The difference is
-   `node_ms`.
-3. **Corner cost**: replace the T with a 90-degree corner. Difference
-   minus `node_ms` is `turn_ms`.
-4. **U-turn cost**: a dead end at the far end, out and back. The leftover
-   after subtracting the straight parts is `uturn_ms`.
-5. **Odometry**: drive 2 m ten times and read the robot's own distance
-   (menu test 5). Mean relative error is `scale_err`, spread is `noise`.
-   `merge_mm` must be well under half a cell and well over the drift along
-   the longest corridor.
-
-Put the numbers in **both** `robot.cfg` (simulator) and
-`firmware/src/config.h` (robot), with the date as a comment.
+Done by the wizard: [calibration/README.md](calibration/README.md). In
+short: tape one straight line with five cross-bars 300 mm apart, flash the
+wizard, press `g`. The robot drives the strip up and down by itself and
+measures its speed per PWM, start-up lag, wheel base, trims, junction and
+U-turn time, PID quality and odometry accuracy. Everything is saved in
+flash for the competition firmware; `p` prints the block for the
+simulator.
 
 ---
 
@@ -352,9 +396,9 @@ The Actual Run is really replayed on the true maze.
 | Unknown | Assumed | Where |
 |---|---|---|
 | Maze layout | grid, 90-degree corridors, loops possible | `core/maze_gen.h` |
-| Cell size | 230 mm | `W`, `H`, `--cell`; `CELL_MM` in firmware |
-| Robot timing | placeholders | `robot.cfg`, `config.h` |
-| What End looks like | all sensors on line for 60 mm | `END_MARK_MM`, `drive.h` |
+| Cell size | 230 mm | `W`, `H`, `--cell`; `cell_mm` in the wizard |
+| Robot timing | placeholders until the wizard runs | `robot.cfg`, flash |
+| What End looks like | all sensors on line for 60 mm | `end_mark_mm`, `drive.h` |
 | Exits at Start | straight only | `START_EXITS` |
 | "Shortest" | by distance | `Metric` default |
 | Dry Run clock stops | on arrival at End | `sim/scoring.h` |
@@ -369,13 +413,17 @@ The Actual Run is really replayed on the true maze.
 ## Layout
 
 ```
-core/       portable C++17, runs on the PC and on the ESP32 unchanged
-sim/        PC-only: simulated robot, scoring, strategies, batch, ASCII view
-tools/      show.cpp, compare.cpp
-tests/      one test_*.cpp per module, `make test`
-examples/   wall_follower.h, a complete custom strategy
-firmware/   PlatformIO project for the robot (see firmware/README.md)
-robot.cfg   the simulated robot's timing and odometry
+core/         portable C++17, runs on the PC and on the ESP32 unchanged
+              (maze brain, plus motion.h: time odometer and calibration maths, snap.h)
+sim/          PC-only: simulated robot, scoring, strategies, batch, ASCII view
+tools/        show.cpp, compare.cpp, sweep.cpp
+tests/        one test_*.cpp per module, `make test`
+examples/     wall_follower.h, a complete custom strategy
+hardware/     ESP32 wiring and driving code shared by the two programs below
+calibration/  PlatformIO: the measuring wizard (see calibration/README.md)
+firmware/     PlatformIO: the competition program (see firmware/README.md)
+robot.cfg     the simulated robot with encoders
+robot_time.cfg  the simulated robot without encoders
 ```
 
 Conventions: `core/` has no iostream, STL containers, heap or exceptions;
@@ -384,6 +432,6 @@ and change nothing; every feature has tests including bad input and at
 least one implementation-independent invariant; test labels say what is
 checked; warning-free build; no new dependencies.
 
-Not done yet: restarts and penalties (only the `P` input exists); motor
-lag / acceleration modelling; checkpoint-seeking strategies;
-hardware-in-the-loop over serial; and, above all, a drive on a real robot.
+Not done yet: restarts and penalties (only the `P` input exists);
+checkpoint-seeking strategies; hardware-in-the-loop over serial; and,
+above all, a run of the wizard and the firmware on a real robot.
