@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include "config.h"
+#include "tuning.h"
 
 constexpr int NO_LINE = -32768;
 
@@ -84,7 +85,7 @@ class IrArray{
 
         int raw(int i) const { return raw_[i]; }
         int norm(int i) const { return norm_[i]; }
-        bool onLine(int i) const { return norm_[i] >= IR_ON_LINE; }
+        bool onLine(int i) const { return norm_[i] >= tuning().ir_on_line; }
 
         int litCount() const {
             int n = 0;
@@ -93,6 +94,14 @@ class IrArray{
         }
         bool allDark() const { return litCount() == 0; }
         bool allLit() const { return litCount() == IR_COUNT; }
+        bool onBar() const { return litCount() >= BAR_MIN_LIT; }
+
+        bool calibrated() const {
+            for(int i=0;i<IR_COUNT;i++) if(hi_[i] - lo_[i] < 200) return false;
+            return true;
+        }
+        int low(int i) const { return lo_[i]; }
+        int high(int i) const { return hi_[i]; }
 
         bool leftBranch() const {
             for(int i=0;i<NODE_SIDE_SENSORS;i++) if(!onLine(i)) return false;
@@ -125,3 +134,11 @@ class IrArray{
             s.println();
         }
 };
+
+// 0 when no divider is wired
+inline float batteryVolts(){
+    if(VBAT_PIN < 0) return 0;
+    long sum = 0;
+    for(int i=0;i<8;i++) sum += analogReadMilliVolts(VBAT_PIN);
+    return sum / 8.0f / 1000.0f * VBAT_DIVIDER;
+}

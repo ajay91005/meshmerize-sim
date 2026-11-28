@@ -1,6 +1,7 @@
 #pragma once
 #include "maze_graph.h"
 #include "maze_gen.h"
+#include "snap.h"
 #include "drive.h"
 
 // The real robot seen through the Walker interface the explorer expects.
@@ -18,6 +19,8 @@ class RobotWalker{
         int exit_count_ = 0;
         int back_ = -1;
         bool failed_ = false;
+        CellSnapper snapper_;
+        NodeInfo last_;
 
         void setNode(const NodeInfo& n, bool first){
             bool has[4] = {false, false, false, false};
@@ -42,7 +45,7 @@ class RobotWalker{
     public:
         // start_exits: bit 0 left, bit 1 straight, bit 2 right as seen from the robot at Start
         RobotWalker(Driver& d, int speed, int start_heading, int start_exits)
-            : drive_(d), speed_(speed), heading_(start_heading) {
+            : drive_(d), speed_(speed), heading_(start_heading), snapper_(SNAP_TO_CELLS ? tuning().cell_mm : 0) {
             NodeInfo n;
             n.left = start_exits & 1;
             n.straight = start_exits & 2;
@@ -62,6 +65,8 @@ class RobotWalker{
         int heading(int k) const { return k >= 0 && k < exit_count_ ? exits_[k] : -1; }
         int facing() const { return heading_; }
         bool failed() const { return failed_; }
+        const NodeInfo& lastNode() const { return last_; }
+        float learnedScale() const { return snapper_.scale(); }
 
         int go(int k){
             if(k < 0 || k >= exit_count_ || failed_) return -1;
@@ -79,11 +84,13 @@ class RobotWalker{
 
             const NodeInfo n = drive_.followUntilNode(speed_);
             if(drive_.wasAborted()){ failed_ = true; return -1; }
+            last_ = n;
 
-            x_ += DIR_DX[heading_] * n.segment_mm;
-            y_ += DIR_DY[heading_] * n.segment_mm;
-            total_ += n.segment_mm;
+            const int len = snapper_.snap(n.segment_mm > 0 ? n.segment_mm : 1);
+            x_ += DIR_DX[heading_] * len;
+            y_ += DIR_DY[heading_] * len;
+            total_ += len;
             setNode(n, false);
-            return n.segment_mm > 0 ? n.segment_mm : 1;
+            return len;
         }
 };

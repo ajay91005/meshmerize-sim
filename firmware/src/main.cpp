@@ -4,14 +4,16 @@
 //   short press -> Dry Run (explore, stop on End, red LED on); pressed again -> Actual Run
 //   long press  -> Actual Run from the route stored in flash (after a reset between runs)
 //
-// The maze logic is the same code the simulator runs (../core). Hardware
-// details are in config.h, sensors.h, motors.h and drive.h.
+// The maze logic is the same code the simulator runs (../core). Wiring is in
+// ../hardware/config.h; measured values come from flash, written by the
+// calibration wizard (../calibration).
 
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_bt.h>
 #include <Preferences.h>
 #include "config.h"
+#include "tuning.h"
 #include "sensors.h"
 #include "motors.h"
 #include "drive.h"
@@ -23,7 +25,8 @@
 static IrArray ir;
 static Motors motors;
 static Encoders encoders;
-static Driver driver(ir, motors, encoders);
+static Odometry odometry(motors, encoders);
+static Driver driver(ir, motors, odometry);
 
 // big objects stay global: the loop task stack is small
 static MazeGraph known;
@@ -34,16 +37,18 @@ static int route[MAX_NODES];
 static int route_len = 0;
 static bool have_map = false;
 
-static Menu menu(ir, motors, encoders, driver, known, explorer, finder, path);
+static Menu menu(ir, driver, known, explorer, finder, path);
 
 static ExploreConfig policyConfig(){
+    const Tuning& t = tuning();
     ExploreConfig c;
     c.trust_ids = false;
-    c.merge_mm = MERGE_MM;
-    c.model.mm_per_s = DRY_MM_PER_S;
-    c.model.node_ms = DRY_NODE_MS;
-    c.model.turn_ms = DRY_TURN_MS;
-    c.model.uturn_ms = DRY_UTURN_MS;
+    c.merge_mm = t.merge_mm;
+    c.model.mm_per_s = t.dry_mm_per_s;
+    c.model.node_ms = t.dry_node_ms;
+    c.model.turn_ms = t.dry_turn_ms;
+    c.model.uturn_ms = t.dry_uturn_ms;
+    const int limit = 180000, margin = 20000;
     switch(POLICY){
         case Policy::FirstPath:    c.stop_at_end = true; break;
         case Policy::DfsFull:      break;
@@ -51,9 +56,9 @@ static ExploreConfig policyConfig(){
         case Policy::Prune:        c.order = Frontier::Nearest; c.prune = true; break;
         case Policy::PruneGrid:    c.order = Frontier::Nearest; c.prune = true; c.manhattan = true; break;
         case Policy::PruneGuard:   c.order = Frontier::Nearest; c.prune = true; c.manhattan = true;
-                                   c.limit_ms = DRY_LIMIT_MS; c.margin_ms = DRY_MARGIN_MS; break;
+                                   c.limit_ms = limit; c.margin_ms = margin; break;
         case Policy::NearestGuard: c.order = Frontier::Nearest;
-                                   c.limit_ms = DRY_LIMIT_MS; c.margin_ms = DRY_MARGIN_MS; break;
+                                   c.limit_ms = limit; c.margin_ms = margin; break;
     }
     return c;
 }
@@ -96,7 +101,7 @@ static void dryRun(){
     waitButtonRelease();
     delay(1000);
 
-    RobotWalker robot(driver, SPEED_DRY, START_HEADING, START_EXITS);
+    RobotWalker robot(driver, tuning().speed_dry, START_HEADING, START_EXITS);
     known = MazeGraph{};
     const unsigned long t0 = millis();
     const ExploreResult r = explorer.run(robot, known, policyConfig());
@@ -106,6 +111,7 @@ static void dryRun(){
     Serial.printf("status %d, End %s, at End %s, complete %s, %d nodes, %d edges, drove %d mm in %lu ms\n",
                   (int)r.status, r.end_found ? "found" : "NOT found", r.at_end ? "yes" : "no",
                   r.complete ? "yes" : "no", known.nodeCount(), known.edgeCount(), r.walked_mm, dry_ms);
+    if(SNAP_TO_CELLS) Serial.printf("learned speed scale %.3f (1.000 = calibration was spot on)\n", robot.learnedScale());
 
     have_map = r.status == ExploreStatus::Ok && r.end_found && robot.type() == NodeType::End;
     if(!have_map){
@@ -144,7 +150,7 @@ static void actualRun(){
     delay(1000);
 
     // the route is the compass heading to take at each node
-    RobotWalker robot(driver, SPEED_RUN, START_HEADING, START_EXITS);
+    RobotWalker robot(driver, tuning().speed_run, START_HEADING, START_EXITS);
     const unsigned long t0 = millis();
     for(int i=0;i<route_len;i++){
         if(robot.goHeading(route[i]) < 0){
@@ -190,10 +196,16 @@ void setup(){
     ir.begin();
     motors.begin();
     encoders.begin();
+    const bool tuned = loadTuning();
+    odometry.begin();
     delay(300);
 
     Serial.println();
     Serial.println("meshmerize robot ready. WiFi and Bluetooth are off.");
+    if(!tuned) Serial.println("WARNING: no calibration in flash, using defaults. flash ../calibration and run the wizard first");
+    if(!ir.calibrated()) Serial.println("WARNING: IR array not calibrated (menu 2)");
+    if(ODOMETRY == OdoMode::Time && tuning().speed.mm_per_s_per_pwm == Tuning{}.speed.mm_per_s_per_pwm)
+        Serial.println("WARNING: time odometry with an unmeasured speed model. run the wizard's speed test");
     if(loadRoute()) Serial.printf("a route with %d moves is stored from an earlier Dry Run (long-press to drive it)\n", route_len);
     menu.show();
     blink(2);
