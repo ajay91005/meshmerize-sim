@@ -18,7 +18,7 @@ ROBOT ?=
 CSV   ?=
 EXTRA ?=
 
-.PHONY: all test tools show compare firmware flash monitor clean
+.PHONY: all test tools show compare sweep firmware flash monitor calib calib-flash clean
 
 all: test tools
 
@@ -37,6 +37,13 @@ flash:
 monitor:
 > cd firmware && pio device monitor
 
+# calibration and measurement wizard (separate firmware, same wiring)
+calib:
+> cd calibration && pio run
+
+calib-flash:
+> cd calibration && pio run -t upload && pio device monitor
+
 show: $(BUILD)/show
 > @./$(BUILD)/show --seed $(SEED) --size $(W) $(H) --loops $(LOOPS) --checkpoints $(CPS) \
 >   $(if $(STRAT),--strategy $(STRAT),) $(if $(ROBOT),--robot $(ROBOT),) $(EXTRA)
@@ -44,6 +51,9 @@ show: $(BUILD)/show
 compare: $(BUILD)/compare
 > @./$(BUILD)/compare --seeds $(SEEDS) --size $(W) $(H) --loops $(LOOPS) --checkpoints $(CPS) \
 >   $(if $(ROBOT),--robot $(ROBOT),) $(if $(CSV),--csv $(CSV),) $(EXTRA)
+
+sweep: $(BUILD)/sweep
+> @./$(BUILD)/sweep --size $(W) $(H) --loops $(LOOPS) $(if $(ROBOT),--robot $(ROBOT),) $(EXTRA)
 
 $(BUILD)/%: tests/%.cpp $(HEADERS) | $(BUILD)
 > $(CXX) $(CXXFLAGS) $< -o $@

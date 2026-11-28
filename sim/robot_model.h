@@ -24,8 +24,12 @@ inline CostModel actualRunModel(){
 }
 
 struct OdomParams{
-    double scale_err = 0.0;   // 0.02 = believes it drove 2% further
-    double noise = 0.0;       // random error per move, fraction of distance
+    double scale_err = 0.0;    // 0.02 = believes it drove 2% further
+    double noise = 0.0;        // random error per move, fraction of distance
+    double fixed_mm = 0.0;     // random error per move independent of length (start/stop timing)
+    double sag_per_min = 0.0;  // time-based only: scale error grows as the battery drains
+    int snap_mm = 0;           // round measured corridors to whole cells, 0 = off
+    bool snap_learn = true;    // learn the speed error from confident snaps
     unsigned int seed = 1;
 };
 
@@ -71,11 +75,16 @@ inline int loadRobotConfig(const char* path, RobotConfig& cfg){
         else if(!std::strcmp(key, "run.uturn_ms"))   cfg.run.uturn_ms = iv;
         else if(!std::strcmp(key, "odom.scale_err")) cfg.odom.scale_err = value;
         else if(!std::strcmp(key, "odom.noise"))     cfg.odom.noise = value;
+        else if(!std::strcmp(key, "odom.fixed_mm"))  cfg.odom.fixed_mm = value;
+        else if(!std::strcmp(key, "odom.sag_per_min")) cfg.odom.sag_per_min = value;
+        else if(!std::strcmp(key, "odom.snap_mm"))   cfg.odom.snap_mm = iv;
+        else if(!std::strcmp(key, "odom.snap_learn")) cfg.odom.snap_learn = iv != 0;
         else if(!std::strcmp(key, "odom.enabled"))   cfg.use_odometry = iv != 0;
         else if(!std::strcmp(key, "odom.merge_mm"))  cfg.merge_mm = iv;
         else { std::fclose(f); return lineno; }
     }
     std::fclose(f);
     if(cfg.dry.mm_per_s <= 0 || cfg.run.mm_per_s <= 0) return -2;
+    if(cfg.odom.noise < 0 || cfg.odom.fixed_mm < 0 || cfg.odom.snap_mm < 0 || cfg.merge_mm <= 0) return -2;
     return 0;
 }

@@ -3,11 +3,14 @@
 #include "walker.h"
 #include "cost.h"
 #include "rng.h"
+#include "snap.h"
 #include "robot_model.h"
 
 constexpr int MAX_TRACE = 4096;
 
-// Walker plus stopwatch, visit trace and optional odometry drift.
+// Walker plus stopwatch, visit trace and optional odometry error. With
+// odometry on, go() returns the length the robot *measured*, not the truth,
+// so a bad measurement can make it choose the wrong route.
 class TimedWalker{
     private:
         Walker w_;
@@ -22,6 +25,7 @@ class TimedWalker{
         bool odom_ = false;
         OdomParams op_;
         Rng rng_;
+        CellSnapper snapper_;
         double rep_x_ = 0, rep_y_ = 0;
 
         void note(int id){
@@ -44,6 +48,7 @@ class TimedWalker{
             odom_ = true;
             op_ = p;
             rng_.reseed(p.seed);
+            snapper_.reset(p.snap_mm);
         }
 
         int here() const { return odom_ ? -1 : w_.here(); }
@@ -69,14 +74,29 @@ class TimedWalker{
             in_dy_ = dy;
             note(w_.here());
 
-            if(odom_){
-                rep_x_ += dx * (1.0 + op_.scale_err) + len * op_.noise * unit();
-                rep_y_ += dy * (1.0 + op_.scale_err) + len * op_.noise * unit();
+            if(!odom_) return len;
+
+            const double scale = 1.0 + op_.scale_err + op_.sag_per_min * elapsed_ms / 60000.0;
+            double measured = len * scale + len * op_.noise * unit() + op_.fixed_mm * unit();
+            if(measured < 1) measured = 1;
+            int out = (int)std::lround(measured);
+            out = op_.snap_learn ? snapper_.snap(out) : snapToCells(out, op_.snap_mm);
+
+            const double ux = len > 0 ? (double)dx / len : 0;
+            const double uy = len > 0 ? (double)dy / len : 0;
+            rep_x_ += ux * out;
+            rep_y_ += uy * out;
+            if(op_.snap_mm <= 0){
+                // heading wobble: a little sideways error as well
+                const double side = len * op_.noise * unit();
+                rep_x_ += -uy * side;
+                rep_y_ += ux * side;
             }
-            return len;
+            return out;
         }
 
         int elapsedMs() const { return elapsed_ms; }
+        float learnedScale() const { return snapper_.scale(); }
         bool visited(int id) const { return id >= 0 && id < MAX_NODES && visited_[id]; }
         const int* trace() const { return trace_; }
         int traceLen() const { return trace_len_; }

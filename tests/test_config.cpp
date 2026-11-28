@@ -29,6 +29,20 @@ int main() {
     }
 
     {
+        RobotConfig cfg;
+        check("shipped robot_time.cfg parses", loadRobotConfig("robot_time.cfg", cfg) == 0);
+        check("robot_time.cfg is a time-based robot with learning snap on 230 mm cells",
+              cfg.use_odometry && cfg.odom.snap_mm == 230 && cfg.odom.snap_learn
+              && cfg.odom.fixed_mm > 0 && cfg.odom.sag_per_min > 0);
+    }
+
+    {
+        writeFile(tmp, "odom.noise = -0.1\n");
+        RobotConfig cfg;
+        check("negative noise is refused", loadRobotConfig(tmp, cfg) == -2);
+    }
+
+    {
         writeFile(tmp,
             "# measured on 2026-11-01\n"
             "dry.mm_per_s = 620\n"
